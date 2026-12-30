@@ -1,0 +1,7 @@
+dist/
+*.pack
+!apps/speed_limit/netherlands.pack
+*.tgz
+*.mgu
+oap-sdk/
+__pycache__/

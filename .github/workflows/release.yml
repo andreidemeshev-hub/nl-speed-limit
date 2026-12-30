@@ -1,0 +1,132 @@
+name: Release
+
+# Publishes Speed Limit to the MGU Store Releases channel (catalog release + versioned release).
+# Pushes to main never trigger an app update in MGU Store; run this workflow manually or push a
+# tag (v<x.y.z> or speed_limit@<x.y.z>) whenever you are ready to release a new app version.
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+      - 'speed_limit@*.*.*'
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version bump before releasing (use "none" to publish the current app.json version)'
+        type: choice
+        default: 'patch'
+        options:
+          - none
+          - patch
+          - minor
+          - major
+      dry_run:
+        description: 'Dry run (build & validate package + catalog without pushing or publishing)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '8.16.2'      # the head unit's Node: tests run as in the car
+
+      - name: Run tests before releasing
+        run: |
+          node tools/test_ndw.js
+          python3 kit/tools/build_maps.py --validate
+
+      - name: Resolve version and bump if requested
+        id: ver
+        env:
+          BUMP: ${{ inputs.bump || 'none' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "$BUMP" != "none" ]; then
+            ver=$(python3 kit/tools/bump_version.py speed_limit "$BUMP")
+            if [ "$DRY_RUN" != "true" ]; then
+              git config user.name 'github-actions[bot]'
+              git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+              git add apps/speed_limit/app.json
+              git commit -m "release(speed_limit): $ver"
+              git push origin HEAD:main
+            fi
+          else
+            ver=$(python3 -c "import json; print(json.load(open('apps/speed_limit/app.json'))['version'])")
+          fi
+          tag="speed_limit@${ver}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME}"
+            tag_ver="${tag#v}"
+            tag_ver="${tag_ver#speed_limit@}"
+            if [ "$tag_ver" != "$ver" ]; then
+              echo "Tag $tag does not match apps/speed_limit/app.json version $ver" >&2
+              exit 1
+            fi
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Build SDK-free release package (.tgz)
+        run: python3 kit/tools/build.py --no-sdk speed_limit
+
+      - name: Fetch existing catalog.json (to keep highest monotonic)
+        run: |
+          mkdir -p "$RUNNER_TEMP/catalog"
+          gh release download catalog -p catalog.json -D "$RUNNER_TEMP/catalog" 2>/dev/null || true
+
+      - name: Generate MGU Store catalog.json
+        env:
+          VER: ${{ steps.ver.outputs.version }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          COMMIT: ${{ steps.ver.outputs.commit }}
+        run: |
+          python3 kit/tools/build_catalog.py speed_limit \
+            --artifact "dist/speed_limit@${VER}.tgz" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --tag "${TAG}" \
+            --out "$RUNNER_TEMP/catalog_out" \
+            --existing "$RUNNER_TEMP/catalog/catalog.json" \
+            --commit "${COMMIT}"
+          cat "$RUNNER_TEMP/catalog_out/catalog.json"
+
+      - name: Publish versioned release and update MGU Store catalog
+        if: ${{ !inputs.dry_run }}
+        env:
+          VER: ${{ steps.ver.outputs.version }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          art="dist/speed_limit@${VER}.tgz"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber "$art"
+          else
+            gh release create "$TAG" "$art" \
+              --title "Speed Limit $VER" \
+              --notes "Speed Limit $VER for BMW iDrive 7 (MGU Store Releases channel)."
+          fi
+          if ! gh release view catalog >/dev/null 2>&1; then
+            gh release create catalog \
+              --title "MGU Store Catalog" \
+              --notes "Rolling MGU Store catalog for nl-speed-limit (Releases channel)."
+          fi
+          gh release upload catalog --clobber \
+            "$RUNNER_TEMP/catalog_out/catalog.json" \
+            "$RUNNER_TEMP/catalog_out/speed_limit.png"
+          echo "Published Speed Limit ${VER} (${TAG}) to MGU Store Releases channel." >> "$GITHUB_STEP_SUMMARY"
