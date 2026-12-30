@@ -28,7 +28,7 @@ const { Position, DemoDrive } = require('./position');
 const { Cameras, camText } = require('./cameras');
 const { Outputs, TARGETS } = require('./outputs');
 const { Fixes } = require('./fixes');
-const { NdwLayer } = require('./ndw');
+const { NdwLayer, laneNote } = require('./ndw');
 const { unmerc } = require('./limitpack');
 const { MAIN: PREVIEWS, HINTS, FIXV } = require('./previews');
 const { MapManager, fmtSize } = require('./maps');
@@ -223,11 +223,12 @@ class Engine {
         this.ndwLoc = loc;
         this.ndw.poll(now, !!loc);
         this.ndwLimit = loc ? this.ndw.limit(loc) : null;
-        const key = loc ? loc.road + '|' + loc.cw + '|' + (this.ndwLimit ? this.ndwLimit.limit : '-') : '';
+        const laneExtra = this.ndwLimit && (this.ndwLimit.differ || this.ndwLimit.closed) ? ' lanes ' + laneNote(this.ndwLimit) : '';
+        const key = loc ? loc.road + '|' + loc.cw + '|' + (this.ndwLimit ? this.ndwLimit.limit : '-') + laneExtra : '';
         if (key !== this._ndwKey) {
             this._ndwKey = key;
             if (loc) this.log.info('ndw: ' + loc.road + ' ' + loc.cw + ' km ' + loc.km.toFixed(1) +
-                (this.ndwLimit ? ' live ' + this.ndwLimit.limit + ' km/h' : ' no matrix limit (map limit applies)'));
+                (this.ndwLimit ? ' live ' + this.ndwLimit.limit + ' km/h' + laneExtra : ' no matrix limit (map limit applies)'));
             else this.log.info('ndw: off the matrix network');
         }
     }
@@ -337,7 +338,8 @@ class Engine {
         if (live) {
             // the matrix signs above the lanes win over the map: they are what the road says right now
             this.view = { limit: live.limit, inferred: false, over: over(live.limit), corrected: false,
-                ndw: { road: live.road, cw: live.carriageway, km: live.km, flashing: live.flashing } };
+                ndw: { road: live.road, cw: live.carriageway, km: live.km, flashing: live.flashing,
+                    differ: !!live.differ, closed: live.closed || 0, lanes: live.lanes } };
             this.viewAt = now;
         } else if (r && r.limit && !(r.inferred && s.get('untagged') === 'hide')) {
             this.view = { limit: r.limit, inferred: r.inferred, over: over(r.limit), corrected: !!r.corrected };
@@ -397,7 +399,7 @@ function limitText(e) {
     if (e.packError) return 'Speed limit: no map';
     if (!e.active) return 'Speed limit: ' + (e.enabled() ? 'car off' : 'off');
     const cam = v && v.camera ? ', speed camera in ' + v.camera : '';
-    if (v && v.limit) return 'Speed limit: ' + v.limit + ' km/h' + (v.inferred ? ' (default for this road)' : '') + (v.ndw ? ' (live matrix sign ' + v.ndw.road + ' km ' + v.ndw.km.toFixed(1) + ')' : '') + cam;
+    if (v && v.limit) return 'Speed limit: ' + v.limit + ' km/h' + (v.inferred ? ' (default for this road)' : '') + (v.ndw ? ' (live matrix sign ' + v.ndw.road + ' km ' + v.ndw.km.toFixed(1) + (v.ndw.differ ? ', lanes differ' : '') + (v.ndw.closed ? ', ' + v.ndw.closed + ' lane' + (v.ndw.closed > 1 ? 's' : '') + ' closed' : '') + ')' : '') + cam;
     if (cam) return 'Speed limit: not known' + cam;
     if (!r || r.state === 'nofix') return 'Speed limit: waiting for a position';
     if (r.state === 'outside') return 'Speed limit: outside the map';
@@ -432,7 +434,10 @@ function roadText(e) {
     if (!rd) return 'This road: ' + (e.active ? 'not on a road' : '-');
     const lim = (l, inf) => (l ? l + ' km/h' + (inf ? ' (default, none on the map)' : '') : 'none');
     const id = ', OSM way ' + rd.way;
-    if (e.ndwLimit) return 'This road: live matrix ' + e.ndwLimit.road + ' km ' + e.ndwLimit.km.toFixed(1) + ' shows ' + lim(e.ndwLimit.limit, false) + ' (map: ' + lim(r.limit, r.inferred) + ')' + id;
+    if (e.ndwLimit) {
+        const l = e.ndwLimit, byLane = l.differ || l.closed ? '; lanes from left ' + laneNote(l) : '';
+        return 'This road: live matrix ' + l.road + ' km ' + l.km.toFixed(1) + ' shows ' + lim(l.limit, false) + ' (map: ' + lim(r.limit, r.inferred) + ')' + byLane + id;
+    }
     if (e.ndwLoc) return 'This road: ' + e.ndwLoc.road + ' km ' + e.ndwLoc.km.toFixed(1) + ', matrix signs show no limit now; map ' + lim(r.limit, r.inferred) + id;
     if (r.corrected) return 'This road: your ' + r.limit + ' km/h (map: ' + lim(r.mapLimit, r.mapInferred) + ')' + id;
     return 'This road: map ' + lim(r.limit, r.inferred) + id;

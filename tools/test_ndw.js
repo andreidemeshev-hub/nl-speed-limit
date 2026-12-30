@@ -5,7 +5,7 @@
  *   node tools/test_ndw.js
  */
 const path = require('path');
-const { NdwLayer, parseFeed } = require(path.join(__dirname, '..', 'apps', 'speed_limit', 'ndw.js'));
+const { NdwLayer, parseFeed, laneNote } = require(path.join(__dirname, '..', 'apps', 'speed_limit', 'ndw.js'));
 
 let failed = 0;
 function check(ok, name) { console.log((ok ? '  ok   ' : '  FAIL ') + name); if (!ok) failed++; }
@@ -48,6 +48,32 @@ if (g) {
     // stale snapshot is never used
     L.feedAt = Date.now() - 6 * 60 * 1000;
     check(L.limit(loc) === null, 'stale snapshot (> 5 min) -> null');
+
+    // per-lane: lanes numbered from the left, the sign shows the value of most lanes, a tie takes the lower
+    const g3 = L.gantries.find((x) => x.road === 'A12' && x.cw === 'R' && x.lanes.length >= 3);
+    check(!!g3, 'found a gantry with 3+ lanes');
+    if (g3) {
+        L.feedAt = Date.now();      // the stale-snapshot test above left the snapshot 6 min old
+        const sl = g3.lanes.slice().sort((a, b) => a.lane - b.lane);
+        const two = new Map();
+        sl.forEach((s, i) => two.set(s.uuid, { display: i === 0 ? { type: 'speedlimit', value: 100 } : i === 1 ? { type: 'speedlimit', value: 80 } : { type: 'blank' }, ts: '' }));
+        L.feed = two;
+        const l2 = L.limit(L.locate({ lat: g3.lat, lon: g3.lon }));
+        check(!!l2 && l2.limit === 80 && l2.differ === true && l2.min === 80 && l2.max === 100, 'lanes 100/80 tie -> lower 80, differ');
+        check(!!l2 && l2.lanes.map((e) => e.lane).join(',') === sl.map((s) => s.lane).join(','), 'lanes sorted by number');
+        check(!!l2 && /^1:100 2:80/.test(laneNote(l2)), 'laneNote lists lanes from the left: ' + (l2 ? laneNote(l2) : '-'));
+        const maj = new Map();
+        sl.forEach((s, i) => maj.set(s.uuid, { display: { type: 'speedlimit', value: i === 0 ? 70 : 90 }, ts: '' }));
+        L.feed = maj;
+        const l3 = L.limit(L.locate({ lat: g3.lat, lon: g3.lon }));
+        check(!!l3 && l3.limit === 90 && l3.differ === true, 'one lane 70, the rest 90 -> shows 90 (most lanes)');
+        const nonly = new Map();
+        sl.forEach((s, i) => nonly.set(s.uuid, { display: i === 0 ? { type: 'lane_closed' } : { type: 'speedlimit', value: 80 }, ts: '' }));
+        L.feed = nonly;
+        const l4 = L.limit(L.locate({ lat: g3.lat, lon: g3.lon }));
+        check(!!l4 && l4.limit === 80 && l4.closed === 1 && l4.differ === false, 'lane 1 closed, others 80 -> closed=1, differ=false');
+        check(!!l4 && /^1:closed 2:80/.test(laneNote(l4)), 'laneNote: ' + (l4 ? laneNote(l4) : '-'));
+    }
 
     // far from any matrix road
     check(L.locate({ lat: 52.0, lon: 3.4 }) === null, 'position in the sea -> no matrix road');

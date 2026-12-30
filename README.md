@@ -29,7 +29,11 @@ nothing else.
      (18 293 signs, 6 363 gantries, 53 roads).
    - The app finds the carriageway the car is on (nearest gantry-to-gantry segment), interpolates the kilometrage,
      takes the last gantry passed (R = km counts up, L = km counts down) and reads its current display:
-     the most common `speedlimit` among the open lanes; `blank` / `lane_open` means the road's normal limit applies.
+     the most common `speedlimit` among the open lanes (a tie takes the lower one); `blank` / `lane_open` means
+     the road's normal limit applies.
+   - **Lane by lane**: the feed gives every lane of the gantry its own sign, and NDW numbers lanes from the left.
+     When the lanes differ or one is closed, the app's page says so (`lanes from left 1:80 2:80 3:50`), and the
+     cluster sign keeps showing the value of most lanes.
    - The feed is fetched at most every 90 s while the car is on a matrix road, cached on the head unit; a snapshot
      older than 5 minutes is never used (the map's limit shows instead).
    - Setting **Live matrix signs (NDW)**: On / Off.

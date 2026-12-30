@@ -1,0 +1,10 @@
+2026-12-30T20:51:35.198Z INFO display: 10.25" centre display (default (/sys/class/drm: ENOENT)), size factor 1.44
+2026-12-30T20:51:35.198Z INFO display: software rendering (setting)
+2026-12-30T20:51:35.205Z INFO map: Netherlands (OSM 2026-12-29, 1168516 pieces) (built-in)
+2026-12-30T20:51:35.222Z INFO ndw: 6363 gantries on 53 roads
+2026-12-30T20:51:35.222Z INFO demo drive (no car)
+2026-12-30T20:51:35.222Z INFO on: matching
+2026-12-30T20:51:35.294Z INFO cluster-render: not installed (no /dev/shm/cluster-render/render.sock): looking again now and then
+2026-12-30T20:51:35.295Z INFO initialized
+2026-12-30T20:51:35.301Z INFO drive: nofix way - - shown -
+2026-12-30T20:51:35.350Z WARN maps: catalog check failed: HTTP 404

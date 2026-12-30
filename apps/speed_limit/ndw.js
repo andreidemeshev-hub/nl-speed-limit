@@ -92,6 +92,18 @@ function parseFeed(xml) {
     return out;
 }
 
+
+/** One line of lanes for logs and the page: "1:80 2:80 3:50" (lane 1 = leftmost). */
+function laneNote(l) {
+    if (!l || !l.lanes) return '';
+    return l.lanes.map((e) => e.lane + ':' + (
+        e.state === 'limit' ? e.value :
+        e.state === 'closed' ? 'closed' :
+        e.state === 'closed_ahead' ? 'closed ahead' :
+        e.state === 'blank' ? 'blank' :
+        e.state === 'open' ? 'open' : '-')).join(' ');
+}
+
 class NdwLayer {
     /**
      * opts: { dataPath, cachePath, log, feedUrl, pollMs, retryMs, staleMs, fetch }
@@ -210,28 +222,46 @@ class NdwLayer {
         return { road: cur.road, cw: cur.cw, km: est, gantry: cur };
     }
 
-    /** The live limit of the gantry last passed: { limit, flashing, redRing, road, carriageway, km, liveLanes } | null. */
+    /**
+     * The gantry's current picture, lane by lane (lane 1 = leftmost, as NDW's DATEX II profile numbers them).
+     * Returns null when no lane shows a speed limit (blank lanes: the road's normal limit applies).
+     *   limit     the value of most open lanes; on a tie the lower (stricter) one
+     *   lanes     [{ lane, state: 'limit'|'closed'|'closed_ahead'|'open'|'blank'|'none', value, flashing, redRing }]
+     *   differ    open lanes show more than one limit;  closed = lanes showing lane_closed(_ahead)
+     */
     limit(loc) {
         if (!loc || !this.feed.size || (Date.now() - this.feedAt) >= this.staleMs) return null;
-        const opened = [];
+        const lanes = [];
         for (const s of loc.gantry.lanes) {
             const rec = this.feed.get(s.uuid);
-            if (!rec || !rec.display) continue;
-            const d = rec.display;
-            if (d.type === 'lane_closed' || d.type === 'lane_closed_ahead') continue;
-            if (d.type === 'speedlimit' && d.value > 0) opened.push(d);
+            const d = rec && rec.display;
+            let e = { lane: s.lane, state: 'none' };
+            if (d) {
+                if (d.type === 'speedlimit' && d.value > 0) e = { lane: s.lane, state: 'limit', value: d.value, flashing: !!d.flashing, redRing: !!d.redRing };
+                else if (d.type === 'lane_closed') e = { lane: s.lane, state: 'closed' };
+                else if (d.type === 'lane_closed_ahead') e = { lane: s.lane, state: 'closed_ahead' };
+                else if (d.type === 'lane_open') e = { lane: s.lane, state: 'open' };
+                else if (d.type === 'blank') e = { lane: s.lane, state: 'blank' };
+            }
+            lanes.push(e);
         }
+        lanes.sort((a, b) => a.lane - b.lane);
+        const opened = lanes.filter((e) => e.state === 'limit');
         if (!opened.length) return null;
         const cnt = new Map();
-        let flashing = false, redRing = false;
-        for (const d of opened) {
-            cnt.set(d.value, (cnt.get(d.value) || 0) + 1);
-            if (d.flashing) flashing = true;
-            if (d.redRing) redRing = true;
+        let flashing = false, redRing = false, closed = 0, min = null, max = null;
+        for (const e of lanes) if (e.state === 'closed' || e.state === 'closed_ahead') closed++;
+        for (const e of opened) {
+            cnt.set(e.value, (cnt.get(e.value) || 0) + 1);
+            if (e.flashing) flashing = true;
+            if (e.redRing) redRing = true;
+            if (min === null || e.value < min) min = e.value;
+            if (max === null || e.value > max) max = e.value;
         }
         let best = null;
-        for (const [v, c] of cnt) if (!best || c > best.c || (c === best.c && v > best.v)) best = { v, c };
-        return { limit: best.v, flashing, redRing, road: loc.gantry.road, carriageway: loc.gantry.cw, km: loc.km, liveLanes: opened.length };
+        for (const [v, c] of cnt) if (!best || c > best.c || (c === best.c && v < best.v)) best = { v, c };
+        return { limit: best.v, flashing, redRing, road: loc.gantry.road, carriageway: loc.gantry.cw, km: loc.km,
+            liveLanes: opened.length, closed, differ: min !== max, min, max, lanes };
     }
 
     /** Fetch the feed now (async). Keeps the old snapshot on any failure. */
@@ -312,4 +342,4 @@ function httpsGet(url, timeoutMs, depth) {
     });
 }
 
-module.exports = { NdwLayer, parseFeed, meters, projectOnSegment, FEED_URL };
+module.exports = { NdwLayer, parseFeed, meters, projectOnSegment, laneNote, FEED_URL };
