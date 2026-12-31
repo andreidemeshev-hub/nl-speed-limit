@@ -2,7 +2,7 @@
   "id": "speed_limit",
   "title": "Speed Limit NL",
   "description": "The speed limit of the road you're on, on the cluster's map and the head-up display: from offline OpenStreetMap packs, and on Dutch motorways from NDW's live matrix signs (matrixborden) above the lanes. Read-only. Built on hexlay's Speed Limit (GPL-3.0), with the Netherlands and the NDW layer added.",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "vendor": "custom",
   "loggingId": "OASL",
   "iconGlyph": "60",

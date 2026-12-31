@@ -37,6 +37,8 @@ const RETRY_MS = 300000;        // after a failed fetch (NDW rate-limits: do not
 const STALE_MS = 5 * 60 * 1000; // show live signs only while the snapshot is this fresh
 const DATA_RADIUS = 250;        // m: how far a sign may be from the car to pick the road
 const SEG_MAX = 45;             // m: the car must be this close to the carriageway's line (gantry to gantry); 150 picked up the N14 from a driveway 160 m away
+const HEADING_MAX = 70;         // deg: a carriageway whose travel direction is this far off the car's heading is not the car's
+const FLIP_MARGIN = 25;         // m: stay on the current carriageway while it is within this of the nearest one
 
 /** kit/pack: beside the app in the built package, in kit/runtime in the source tree. */
 function openPack(dir) {
@@ -61,6 +63,15 @@ function projectOnSegment(px, py, ax, ay, bx, by) {
     const qx = ax + t * vx, qy = ay + t * vy;
     return { t, dist: Math.hypot(px - qx, py - qy) };
 }
+
+/** Compass bearing from a to b, degrees clockwise from north. */
+function bearingDeg(a, b) {
+    const p1 = a.lat * Math.PI / 180, p2 = b.lat * Math.PI / 180, dl = (b.lon - a.lon) * Math.PI / 180;
+    const y = Math.sin(dl) * Math.cos(p2);
+    const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+function angDiff(a, b) { let d = Math.abs((((a - b) % 360) + 360) % 360); return d > 180 ? 360 - d : d; }
 
 /** Parse the Matrixsignaalinformatie XML: uuid -> { display: { type, value, flashing, redRing }, ts }. */
 function parseFeed(xml) {
@@ -129,6 +140,7 @@ class NdwLayer {
         this.pending = false;
         this.loaded = false;
         this.blockedUntil = 0;           // HTTP 429: no requests until this time
+        this.lastKey = null;             // carriageway picked last time (hysteresis)
     }
 
     /** Load the sign table (data/msi.json.gz) and the cached snapshot. Safe to call once at app start. */
@@ -181,10 +193,16 @@ class NdwLayer {
         return !!(road && this.roads.has(road) && this.feed.size && (Date.now() - this.feedAt) < this.staleMs);
     }
 
-    /** Locate the car on the matrix network. fix: { lat, lon } (heading unused: R counts up, L counts down). */
+    /**
+     * Locate the car on the matrix network. fix: { lat, lon, heading? }.
+     * The two carriageways run side by side (5-15 m apart), so the nearest one flips with GNSS noise. When the
+     * heading is known the carriageway the car is driving along wins (R counts up, L counts down); once picked it
+     * stays while it is still a sensible match (hysteresis).
+     */
     locate(fix) {
         if (!this.loaded || !fix || fix.lat == null || fix.lon == null) return null;
         const lat = fix.lat, lon = fix.lon;
+        const hdg = typeof fix.heading === 'number' && isFinite(fix.heading) ? ((fix.heading % 360) + 360) % 360 : null;
         const best = new Map();
         for (const g of this.gantries) {
             const p = meters(lat, lon, g.lat, g.lon);
@@ -194,32 +212,45 @@ class NdwLayer {
             if (!best.has(k) || d < best.get(k)) best.set(k, d);
         }
         if (!best.size) return null;
-        const cand = Array.from(best.entries()).sort((a, b) => {
-            const ma = /[RL]$/.test(a[0]) ? 0 : 1, mb = /[RL]$/.test(b[0]) ? 0 : 1;
-            return (a[1] + ma * 20) - (b[1] + mb * 20);
-        });
-        const key = cand[0][0];
-        const gs = this.byRoad.get(key);
-        if (!gs || gs.length < 2) return null;
-        let seg = null;
-        for (let i = 0; i + 1 < gs.length; i++) {
-            const a = gs[i], b = gs[i + 1];
-            const A = meters(lat, lon, a.lat, a.lon);
-            const B = meters(b.lat, b.lon, a.lat, a.lon);
-            const pr = projectOnSegment(0, 0, A.x, A.y, A.x + B.x, A.y + B.y);
-            if (!seg || pr.dist < seg.dist) seg = { i, t: pr.t, dist: pr.dist };
+        const cands = [];
+        for (const key of best.keys()) {
+            const gs = this.byRoad.get(key);
+            if (!gs || gs.length < 2) continue;
+            let seg = null;
+            for (let i = 0; i + 1 < gs.length; i++) {
+                const a = gs[i], b = gs[i + 1];
+                const A = meters(lat, lon, a.lat, a.lon);
+                const B = meters(b.lat, b.lon, a.lat, a.lon);
+                const pr = projectOnSegment(0, 0, A.x, A.y, A.x + B.x, A.y + B.y);
+                if (!seg || pr.dist < seg.dist) seg = { i, t: pr.t, dist: pr.dist };
+            }
+            if (!seg || seg.dist > SEG_MAX) continue;
+            const a = gs[seg.i], b = gs[seg.i + 1];
+            const up = /\|R$/.test(key), rl = /\|[RL]$/.test(key);
+            const bearing = rl ? (up ? bearingDeg(a, b) : bearingDeg(b, a)) : null;    // km runs up on R, down on L
+            cands.push({ key, seg, up, bearing });
         }
-        if (!seg || seg.dist > SEG_MAX) return null;
-        const a = gs[seg.i], b = gs[seg.i + 1];
-        const est = a.km + (b.km - a.km) * seg.t;
-        const key2 = key;
-        const up = key2.endsWith('|R');
+        if (!cands.length) return null;
+        let pool = cands;
+        if (hdg !== null) {
+            const along = cands.filter((c) => c.bearing === null || angDiff(c.bearing, hdg) <= HEADING_MAX);
+            if (along.length) pool = along;        // heading only narrows: a sharp turn never loses the road
+        }
+        pool.sort((x, y) => x.seg.dist - y.seg.dist);
+        let pick = pool[0];
+        if (this.lastKey) {
+            for (const c of pool) if (c.key === this.lastKey && c.seg.dist <= pick.seg.dist + FLIP_MARGIN) { pick = c; break; }
+        }
+        this.lastKey = pick.key;
+        const gs = this.byRoad.get(pick.key);
+        const a = gs[pick.seg.i], b = gs[pick.seg.i + 1];
+        const est = a.km + (b.km - a.km) * pick.seg.t;
         let cur = null;
         for (const g of gs) {
-            if (up) { if (g.km <= est + 1e-6) cur = g; }
+            if (pick.up) { if (g.km <= est + 1e-6) cur = g; }
             else if (g.km >= est - 1e-6) { cur = g; break; }
         }
-        if (!cur) cur = up ? gs[0] : gs[gs.length - 1];
+        if (!cur) cur = pick.up ? gs[0] : gs[gs.length - 1];
         return { road: cur.road, cw: cur.cw, km: est, gantry: cur };
     }
 
@@ -288,6 +319,7 @@ class NdwLayer {
                 this.log.warn('ndw: feed rate-limited (HTTP 429), backing off 15 min');
             } else {
                 this.log.warn('ndw: feed failed: ' + msg);
+                if (/^HTTP /.test(msg)) this._dnsNote();
             }
         } finally {
             this.pending = false;
@@ -301,6 +333,13 @@ class NdwLayer {
         const age = now - this.feedAt;
         const since = now - this.lastTry;
         if (age >= this.pollMs && since >= (age > this.staleMs ? this.retryMs : 0)) this.fetchNow(now);
+    }
+
+    _dnsNote() {
+        try {
+            const host = require('url').parse(this.feedUrl).hostname;
+            require('dns').lookup(host, (e, a) => this.log.warn('ndw: dns ' + host + ' -> ' + (e ? e.message : a)));
+        } catch (e) { /* a diagnostic, never a failure */ }
     }
 
     _saveCache() {
@@ -340,7 +379,14 @@ function httpsGet(url, timeoutMs, depth) {
                 const next = require('url').resolve(url, res.headers.location);
                 return httpsGet(next, timeoutMs, d + 1).then(resolve, reject);
             }
-            if (code !== 200) { res.resume(); return reject(new Error('HTTP ' + code)); }
+            if (code !== 200) {
+                const bits = [];
+                res.on('data', (c) => { if (bits.length < 2) bits.push(c); });
+                res.on('end', () => reject(new Error('HTTP ' + code + ' srv=' + (res.headers.server || '-') +
+                    ' ct=' + (res.headers['content-type'] || '-') + ' loc=' + (res.headers.location || '-') +
+                    ' body=' + Buffer.concat(bits).toString('utf8').replace(/\s+/g, ' ').slice(0, 120))));
+                return;
+            }
             const chunks = [];
             res.on('data', (c) => chunks.push(c));
             res.on('end', () => resolve(Buffer.concat(chunks)));

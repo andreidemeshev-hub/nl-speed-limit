@@ -39,6 +39,7 @@ const TICK_MS = 500;            // driving: twice a second
 const STILL_MS = 2000;          // standing still (a light, a jam): every 2 s
 const BOOT_WAIT_MS = 5000;      // at start-up, the time the power state has to arrive before the app runs without it
 const VIEW_HOLD_MS = 8000;
+const NDW_HOLD_MS = 5000;          // keep the matrix road for this long when the car crosses a gap between gantries
 const ACTIVE = { 7: true, 8: true, 10: true, 12: true };
 const DRIVE_LOG_PER_MIN = 40;   // the drive log's most lines a minute (a road that flips back and forth)
 
@@ -220,14 +221,15 @@ class Engine {
     _ndwTick(now) {
         if (this.demo || this.settings.get('ndw') === 'off' || !this.fix) { this.ndwLoc = null; this.ndwLimit = null; return; }
         const loc = this.ndw.locate(this.fix);
-        this.ndwLoc = loc;
-        this.ndw.poll(now, !!loc && (this.speed === null || this.speed >= 20));  // no feed requests while parked
-        this.ndwLimit = loc ? this.ndw.limit(loc) : null;
+        if (loc) { this.ndwLoc = loc; this.ndwAt = now; }
+        else if (!(this.ndwLoc && now - this.ndwAt < NDW_HOLD_MS)) { this.ndwLoc = null; this.ndwAt = 0; }   // a gap between gantries at an interchange is not the end of the road
+        this.ndw.poll(now, !!this.ndwLoc && (this.speed === null || this.speed >= 20));  // no feed requests while parked
+        this.ndwLimit = this.ndwLoc ? this.ndw.limit(this.ndwLoc) : null;
         const laneExtra = this.ndwLimit && (this.ndwLimit.differ || this.ndwLimit.closed) ? ' lanes ' + laneNote(this.ndwLimit) : '';
-        const key = loc ? loc.road + '|' + loc.cw + '|' + (this.ndwLimit ? this.ndwLimit.limit : '-') + laneExtra : '';
+        const key = this.ndwLoc ? this.ndwLoc.road + '|' + this.ndwLoc.cw + '|' + (this.ndwLimit ? this.ndwLimit.limit : '-') + laneExtra : '';
         if (key !== this._ndwKey) {
             this._ndwKey = key;
-            if (loc) this.log.info('ndw: ' + loc.road + ' ' + loc.cw + ' km ' + loc.km.toFixed(1) +
+            if (this.ndwLoc) this.log.info('ndw: ' + this.ndwLoc.road + ' ' + this.ndwLoc.cw + ' km ' + this.ndwLoc.km.toFixed(1) +
                 (this.ndwLimit ? ' live ' + this.ndwLimit.limit + ' km/h' + laneExtra : ' no matrix limit (map limit applies)'));
             else this.log.info('ndw: off the matrix network');
         }
