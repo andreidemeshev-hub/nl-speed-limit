@@ -221,7 +221,7 @@ class Engine {
         if (this.demo || this.settings.get('ndw') === 'off' || !this.fix) { this.ndwLoc = null; this.ndwLimit = null; return; }
         const loc = this.ndw.locate(this.fix);
         this.ndwLoc = loc;
-        this.ndw.poll(now, !!loc);
+        this.ndw.poll(now, !!loc && (this.speed === null || this.speed >= 20));  // no feed requests while parked
         this.ndwLimit = loc ? this.ndw.limit(loc) : null;
         const laneExtra = this.ndwLimit && (this.ndwLimit.differ || this.ndwLimit.closed) ? ' lanes ' + laneNote(this.ndwLimit) : '';
         const key = loc ? loc.road + '|' + loc.cw + '|' + (this.ndwLimit ? this.ndwLimit.limit : '-') + laneExtra : '';

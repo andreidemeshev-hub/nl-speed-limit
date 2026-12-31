@@ -33,10 +33,10 @@ const https = require('https');
 
 const FEED_URL = 'https://opendata.ndw.nu/Matrixsignaalinformatie.xml.gz';
 const POLL_MS = 90000;          // while the car is on a matrix road
-const RETRY_MS = 30000;         // after a failed fetch
+const RETRY_MS = 300000;        // after a failed fetch (NDW rate-limits: do not hammer)
 const STALE_MS = 5 * 60 * 1000; // show live signs only while the snapshot is this fresh
 const DATA_RADIUS = 250;        // m: how far a sign may be from the car to pick the road
-const SEG_MAX = 150;            // m: the car must be this close to the carriageway's line (gantry to gantry)
+const SEG_MAX = 45;             // m: the car must be this close to the carriageway's line (gantry to gantry); 150 picked up the N14 from a driveway 160 m away
 
 /** kit/pack: beside the app in the built package, in kit/runtime in the source tree. */
 function openPack(dir) {
@@ -128,6 +128,7 @@ class NdwLayer {
         this.lastTry = 0;
         this.pending = false;
         this.loaded = false;
+        this.blockedUntil = 0;           // HTTP 429: no requests until this time
     }
 
     /** Load the sign table (data/msi.json.gz) and the cached snapshot. Safe to call once at app start. */
@@ -281,7 +282,13 @@ class NdwLayer {
             this.log.info('ndw: feed ' + feed.size + ' signs');
             this._saveCache();
         } catch (e) {
-            this.log.warn('ndw: feed failed: ' + (e && e.message));
+            const msg = String(e && e.message);
+            if (/HTTP 429/.test(msg)) {
+                this.blockedUntil = Date.now() + 15 * 60 * 1000;
+                this.log.warn('ndw: feed rate-limited (HTTP 429), backing off 15 min');
+            } else {
+                this.log.warn('ndw: feed failed: ' + msg);
+            }
         } finally {
             this.pending = false;
         }
@@ -290,6 +297,7 @@ class NdwLayer {
     /** Call on every tick: fetches when the car is on a matrix road and the snapshot is getting old. */
     poll(now, wanted) {
         if (!wanted || this.pending || !this.loaded) return;
+        if (now < this.blockedUntil) return;
         const age = now - this.feedAt;
         const since = now - this.lastTry;
         if (age >= this.pollMs && since >= (age > this.staleMs ? this.retryMs : 0)) this.fetchNow(now);
@@ -323,7 +331,7 @@ function httpsGet(url, timeoutMs, depth) {
             hostname: u.hostname,
             port: u.port || 443,
             path: u.pathname + u.search,
-            headers: { 'User-Agent': 'nl-speed-limit/1' },
+            headers: { 'User-Agent': 'nl-speed-limit/1', 'Accept': '*/*' },
             timeout: timeoutMs || 20000,
         }, (res) => {
             const code = res.statusCode || 0;
