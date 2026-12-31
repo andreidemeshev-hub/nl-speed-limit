@@ -27,11 +27,12 @@ const MAIN = {
         image: 'over-red',
         text: 'Turn the speed limit sign red when driving over the limit.',
         choices: [
-            { image: 'over-off', text: 'Keep the standard white speed limit sign at any speed.' },
+            { image: 'over-red', text: 'Turn the sign red as soon as the limit is exceeded.' },
             { image: 'over-red', text: 'Turn the sign red when driving more than 5 km/h over the limit.' },
             { image: 'over-red', text: 'Turn the sign red when driving more than 10 km/h over the limit.' },
             { image: 'over-red', text: 'Turn the sign red when driving more than 15 km/h over the limit.' },
             { image: 'over-red', text: 'Turn the sign red when driving more than 20 km/h over the limit.' },
+            { image: 'over-off', text: 'Keep the standard white speed limit sign at any speed.' },
         ],
     },
     SL_NOLIMIT: {

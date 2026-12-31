@@ -329,11 +329,13 @@ class Engine {
 
     _decide(now) {
         const r = this.res, s = this.settings;
-        const thr = Number(s.get('overspeed')) || 0;
+        const ov = String(s.get('overspeed'));
+        const off = ov === 'off' || ov === '0' || ov === '';
+        const thr = off ? 0 : Math.max(0, Number(ov) || 0);        // 'now' -> 0: over at any speed above the limit
         // over from limit + threshold, back under 2 km/h below it: a speed right at it does not flip the sign (and
         // send its pixels) again and again
         const wasOver = !!(this.view && this.view.over);
-        const over = (lim) => thr > 0 && this.speed !== null && lim > 0 && this.speed > lim + thr - (wasOver ? 2 : 0);
+        const over = (lim) => !off && this.speed !== null && lim > 0 && this.speed > lim + thr - (wasOver ? 2 : 0);
         const live = this.ndwLimit && s.get('ndw') !== 'off' ? this.ndwLimit : null;
         if (live) {
             // the matrix signs above the lanes win over the map: they are what the road says right now
@@ -378,7 +380,7 @@ async function background(bg) {
  * A section's controls are greyed while Show on leaves its display out. Map: the data's date and licence. Info rows
  * read "Name: Value"; a row is written only when it changes, and only while the page shows. ASCII only. */
 const SHOW = ['cluster', 'hud', 'both', 'off'];
-const OVER = ['0', '5', '10', '15', '20'];
+const OVER = ['now', '5', '10', '15', '20', 'off'];      // 'now': red as soon as the limit is exceeded
 const NOLIMIT = ['nothing', 'dashes'];
 const CAMS = ['warn', 'off'];
 const isTrue = (raw) => raw === true || raw === 'true' || raw === 1 || raw === '1';
