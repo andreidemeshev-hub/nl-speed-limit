@@ -9,7 +9,9 @@ Netherlands:
   feed, which OpenStreetMap cannot know.
 
 Read-only: it subscribes to the car's position, speed and power state, draws the sign through `cluster-render` and
-nothing else.
+nothing else. On the HUD the sign steps aside while the car's own route guidance is there (the turn arrows and the
+lane to use), and comes back a few seconds after it goes: otherwise the sign, holding the HUD's slot, would park
+BMW's guidance behind it.
 
 ## Install (MGU Store)
 

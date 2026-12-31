@@ -32,6 +32,16 @@ const TARGETS = {
 const LAYER_RX = /^layer \d+ (\S+) of (.+) on (\w+), (\w+) z -?\d+[^:]*: (\w+)/;
 const STATUS_MS = 3000;          // while the sign is on the cluster's map: notice soon that the phone map went
 const STATUS_IDLE_MS = 10000;    // otherwise (a map target event asks at once)
+// The stock HMI's HUD content (route guidance: the turn arrows and the lane to use) is a content of the HUD's slot:
+// while our sign holds the HUD slot (0x323), BMW's guidance waits behind it and is never shown (cluster-render gives
+// the HUD way to the stock lists and pop-ups, "never for route guidance"; README "The HUD and giving way"). So the
+// sign steps aside while the slot table names another content in the HUD's slots, and comes back GUIDE_HOLD_MS after
+// it has gone (the same idea as Maps on cluster's guidance = 1).
+const HUD_SCENE = 0x01000400;    // cluster-render's hud_scene_id: our scene on the hud target
+const HUD_SLOTS = { '0x323': 1, '0x373': 1, '0x321': 1, '0x322': 1, '0x371': 1, '0x372': 1 };
+const SLOT_RX = /^slot (0x[0-9a-f]+) status \d+: (.*)$/i;
+const CONTENT_RX = /^(0x[0-9a-f]+) class \d+ map \d+$/i;
+const GUIDE_HOLD_MS = 4000;
 
 class Outputs {
     /** opts.cr: options for the cluster-render client ({ path, check }: tests) */
@@ -50,6 +60,10 @@ class Outputs {
         this.layerStates = {};      // ref -> state
         this.view = null;
         this.refused = '';
+        this.guideHoldMs = (opts && opts.guideHoldMs) || GUIDE_HOLD_MS;
+        this.guideUntil = 0;        // the hud sign stays off until then (stock guidance in the HUD slot)
+        this.guideOn = false;
+        this.guideBy = '';
     }
 
     start() {
@@ -102,12 +116,13 @@ class Outputs {
         this._apply(now || Date.now());
     }
 
-    _apply() {
+    _apply(at) {
         const cr = this.cr;
         if (!cr || !cr.ready) return;
+        const now = at || Date.now();
         ['hud', 'map'].forEach((t) => {
             let L = this.layers[t];
-            const show = !!(this.view && (this.view.limit || this.view.unknown) && this._wanted(t));
+            const show = !!(this.view && (this.view.limit || this.view.unknown) && this._wanted(t)) && !(t === 'hud' && now < this.guideUntil);
             if (!show) {
                 if (L && L.visible) { cr.set(L.ref, { visible: 0 }); L.visible = false; }
                 return;
@@ -135,15 +150,20 @@ class Outputs {
     /** Now and then: ask cluster-render who draws on the map target (only while there is a limit to show, or the sign
      * is on the map: nothing to ask otherwise). */
     tick(now) {
-        if (!this.view && !this.mapBusy) return;
         const cr = this.cr;
+        if (!cr || !cr.ready) return;
         const show = this.settings.get('show');
-        if (!cr || !cr.ready || (show !== 'cluster' && show !== 'both')) return;
-        if (now - this.lastStatus < (this.mapBusy ? STATUS_MS : STATUS_IDLE_MS)) return;
+        const wantMap = show === 'cluster' || show === 'both';
+        const wantHud = !!this.view && (show === 'hud' || show === 'both');
+        if (!wantMap && !wantHud) return;
+        if (!this.view && !this.mapBusy) return;
+        // the HUD is asked about every STATUS_MS while the sign is on it (to see the stock guidance arrive); the map
+        // while another app shows it; otherwise now and then
+        if (now - this.lastStatus < ((this.mapBusy || wantHud) ? STATUS_MS : STATUS_IDLE_MS)) return;
         this.lastStatus = now;
         cr.status();
         // no answer for two rounds: assume the map is not shown (never hold the cluster's centre on a guess)
-        if (this.mapBusy && now - this.statusAt > 2 * STATUS_MS + 1000) { this.mapBusy = false; this._apply(now); }
+        if (wantMap && this.mapBusy && now - this.statusAt > 2 * STATUS_MS + 1000) { this.mapBusy = false; this._apply(now); }
     }
 
     _status(text) {
@@ -157,7 +177,30 @@ class Outputs {
         if (busy !== this.mapBusy) this.log.info('cluster map ' + (busy ? 'shown by ' + by : 'not shown') + ': the sign ' + (busy ? 'joins it' : 'leaves it'));
         this.mapBusy = busy;
         this.mapBusyBy = by;
-        this._apply(Date.now());
+        // the HUD's slots: another content than our scene = the stock HMI's guidance (or a pop-up): step aside
+        let foreign = '', slot = '';
+        String(text || '').split('\n').forEach((line) => {
+            const sl = SLOT_RX.exec(line.trim());
+            if (!sl || !HUD_SLOTS[sl[1].toLowerCase()]) return;
+            sl[2].split(',').forEach((row) => {
+                const c = CONTENT_RX.exec(row.trim());
+                if (!c) return;
+                const id = parseInt(c[1], 16);
+                if (id && id !== HUD_SCENE) { foreign = c[1]; slot = sl[1].toLowerCase(); }
+            });
+        });
+        const at = Date.now();
+        if (foreign) {
+            if (!this.guideOn || this.guideBy !== slot + ' ' + foreign) this.log.info('hud: stock content ' + foreign + ' in slot ' + slot + ' (guidance): the sign steps aside');
+            this.guideOn = true;
+            this.guideBy = slot + ' ' + foreign;
+            this.guideUntil = at + this.guideHoldMs;
+        } else if (this.guideOn && at >= this.guideUntil - 1000) {
+            this.guideOn = false;
+            this.guideBy = '';
+            this.log.info('hud: stock guidance gone: the sign comes back');
+        }
+        this._apply(at);
     }
 
     diag() {
@@ -166,6 +209,7 @@ class Outputs {
         return {
             connected: !!(cr && cr.ready), unsupported: cr ? cr.unsupported : '', targetsOffered: cr ? cr.targets : '',
             hud: st('hud'), map: st('map'), cluster: st('map'), mapBusy: this.mapBusy, mapBusyBy: this.mapBusyBy, targets: this.targets, refused: this.refused,
+            guideHold: this.guideOn ? this.guideBy : '',
         };
     }
 }

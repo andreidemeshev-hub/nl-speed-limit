@@ -159,6 +159,22 @@ const ops = (op) => got.filter((g) => g.t === 'J' && g.m.op === op).map((g) => g
     await wait(100);
     check(got.filter((g) => g.t === 'F' && g.ref === hl.ref).length === framesNow + 1, '"---" again: nothing sent again');
 
+    // the stock HMI's guidance in the HUD slot (another content beside our scene): the sign steps aside while it is
+    // there and comes back after it has gone
+    out.guideHoldMs = 300;
+    const hl2 = ops('layer').filter((m) => m.target === 'hud').slice(-1)[0];
+    statusText = 'upload: cap 4000 KB/s\nslot 0x323 status 1: 0x1000400 class 0 map 0, 0x1000330 class 0 map 1\n';
+    out.update({ limit: 60, inferred: false, over: false }, Date.now());
+    out.tick(Date.now() + 20000);
+    await wait(200);
+    check(out.diag().guideHold !== '' && ops('set').some((m) => m.ref === hl2.ref && m.visible === 0), 'stock guidance in slot 0x323: HUD sign hidden (' + out.diag().guideHold + ')');
+    statusText = 'upload: cap 4000 KB/s\nslot 0x323 status 1: 0x1000400 class 0 map 0\n';
+    out.tick(Date.now() + 24000);
+    await wait(150);
+    out.update({ limit: 60, inferred: false, over: false }, Date.now() + 500);
+    await wait(150);
+    check(ops('set').some((m) => m.ref === hl2.ref && m.visible === 1) && out.diag().guideHold === '', 'guidance gone: HUD sign back');
+
     out.stop();
     await wait(200);
     // (cluster-render removes a client's layers with its connection: the close is what gives the HUD and map back)
