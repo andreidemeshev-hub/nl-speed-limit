@@ -346,10 +346,10 @@ class Engine {
                     differ: !!live.differ, closed: live.closed || 0, lanes: live.lanes } };
             this.viewAt = now;
         } else if (r && r.limit && !(r.inferred && s.get('untagged') === 'hide')) {
-            this.view = { limit: r.limit, inferred: r.inferred, over: over(r.limit), corrected: !!r.corrected };
+            this.view = { limit: r.limit, inferred: r.inferred, over: over(r.limit), corrected: !!r.corrected, conditional: !!r.conditional };
             this.viewAt = now;
         } else if (this.view && this.view.limit && now - this.viewAt < VIEW_HOLD_MS) {
-            this.view = { limit: this.view.limit, inferred: this.view.inferred, over: over(this.view.limit), corrected: this.view.corrected };
+            this.view = { limit: this.view.limit, inferred: this.view.inferred, over: over(this.view.limit), corrected: this.view.corrected, conditional: !!this.view.conditional };
         } else if (s.get('noLimit') === 'dashes') {
             this.view = { limit: null, unknown: true, inferred: false, over: false };     // "---", as BMW's own
         } else this.view = null;
@@ -403,7 +403,7 @@ function limitText(e) {
     if (e.packError) return 'Speed limit: no map';
     if (!e.active) return 'Speed limit: ' + (e.enabled() ? 'car off' : 'off');
     const cam = v && v.camera ? ', speed camera in ' + v.camera : '';
-    if (v && v.limit) return 'Speed limit: ' + v.limit + ' km/h' + (v.inferred ? ' (default for this road)' : '') + (v.ndw ? ' (live matrix sign ' + v.ndw.road + ' km ' + v.ndw.km.toFixed(1) + (v.ndw.differ ? ', lanes differ' : '') + (v.ndw.closed ? ', ' + v.ndw.closed + ' lane' + (v.ndw.closed > 1 ? 's' : '') + ' closed' : '') + ')' : '') + cam;
+    if (v && v.limit) return 'Speed limit: ' + v.limit + ' km/h' + (v.inferred ? ' (default for this road)' : '') + (v.conditional ? ' (time window)' : '') + (v.ndw ? ' (live matrix sign ' + v.ndw.road + ' km ' + v.ndw.km.toFixed(1) + (v.ndw.differ ? ', lanes differ' : '') + (v.ndw.closed ? ', ' + v.ndw.closed + ' lane' + (v.ndw.closed > 1 ? 's' : '') + ' closed' : '') + ')' : '') + cam;
     if (cam) return 'Speed limit: not known' + cam;
     if (!r || r.state === 'nofix') return 'Speed limit: waiting for a position';
     if (r.state === 'outside') return 'Speed limit: outside the map';

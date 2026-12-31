@@ -4,7 +4,7 @@
  *
  *   const pack = LimitPack.open(file);   ...   pack.close();
  *   pack.near(x, y, r)      ids of the pieces with a part within r Web Mercator metres of x, y (a superset)
- *   pack.piece(i)           { id, x0, y0, pt, n, cls, flags, limF, limB, src, way }
+ *   pack.piece(i)           { id, x0, y0, pt, n, cls, flags, limF, limB, src, way, cond? }
  *   pack.points(i)          [x0, y0, x1, y1, ...] in Web Mercator metres, along the piece
  *   pack.chain(ids)         a way's pieces in driving order (the pack keeps them by place, not by way)
  *   pack.cameras            speed cameras { n, x[], y[] (Web Mercator metres), dir[] (degrees, -1 not known), ms[] } (the
@@ -90,6 +90,7 @@ class LimitPack {
         const g = this.sec.GRID.off, cells = P.u32(g);
         this.grid = Object.assign({ cells, keys: g + 4, first: g + 4 + cells * 4, ids: g + 8 + cells * 8 }, this.meta.grid);
         this.cameras = this._cameras();
+        this.cond = this._conds();                 // way id -> [{ from, to (local minutes), lim }] (the COND section)
         const b = this.meta.bbox;                       // [lat0, lon0, lat1, lon1]
         const p0 = merc(b[0], b[1]), p1 = merc(b[2], b[3]);
         this.mbox = [p0[0], p0[1], p1[0], p1[1]];
@@ -106,6 +107,22 @@ class LimitPack {
         }
         out.n = n;
         return out;
+    }
+
+    /** The COND section: time-window limits (maxspeed:conditional "130 @ (19:00-06:00)") by OSM way id. */
+    _conds() {
+        const m = new Map();
+        const c = this.sec.COND;
+        if (!c || c.len < 4) return m;
+        const b = this.p.bytes(c.off, c.len), n = Math.min(b.readUInt32LE(0), Math.floor((c.len - 4) / 12));
+        for (let i = 0; i < n; i++) {
+            const o = 4 + i * 12, way = b.readUInt32LE(o), from = b.readUInt16LE(o + 4), to = b.readUInt16LE(o + 6), lim = b[o + 8];
+            if (!lim) continue;
+            let a = m.get(way);
+            if (!a) { a = []; m.set(way, a); }
+            a.push({ from, to, lim });
+        }
+        return m;
     }
 
     close() {
@@ -156,10 +173,13 @@ class LimitPack {
 
     piece(i) {
         const P = this.p, o = this.pieceBase + i * REC;
-        return {
+        const w = P.u32(o + 20);
+        const out = {
             id: i, x0: P.i32(o), y0: P.i32(o + 4), pt: P.u32(o + 8), n: P.u16(o + 12),
-            cls: P.u8(o + 14), flags: P.u8(o + 15), limF: P.u8(o + 16), limB: P.u8(o + 17), src: P.u8(o + 18), way: P.u32(o + 20),
+            cls: P.u8(o + 14), flags: P.u8(o + 15), limF: P.u8(o + 16), limB: P.u8(o + 17), src: P.u8(o + 18), way: w,
         };
+        if (this.cond.size) { const c = this.cond.get(w); if (c) out.cond = c; }
+        return out;
     }
 
     /** The piece's points, Web Mercator metres: [x0, y0, x1, y1, ...]. */

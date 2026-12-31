@@ -32,9 +32,31 @@ function angDiff(a, b) {
 /** Bearing of dx, dy (Web Mercator is conformal: angles are true), degrees from north, clockwise. */
 function bearing(dx, dy) { return (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360; }
 
-/** The limit of a piece driven in direction dir: { limit, inferred, variable, src }. */
-function limitOf(P, dir, defaults) {
+/** EU summer time (last Sunday of March 01:00 UTC .. last Sunday of October 01:00 UTC): the head unit runs on
+ * UTC, the time windows in OSM (19:00-06:00) are Dutch local time. */
+function euSummer(ts) {
+    const y = new Date(ts).getUTCFullYear();
+    const lastSun = (mo) => { const x = new Date(Date.UTC(y, mo + 1, 0)); return x.getTime() - x.getUTCDay() * 86400000 + 3600000; };
+    return ts >= lastSun(2) && ts < lastSun(9);
+}
+function localMinutes(at) {
+    const ts = at == null ? Date.now() : at;
+    const x = new Date(ts + (euSummer(ts) ? 120 : 60) * 60000);
+    return x.getUTCHours() * 60 + x.getUTCMinutes();
+}
+function inWindow(m, f, t) { return f < t ? (m >= f && m < t) : (m >= f || m < t); }
+
+/** The limit of a piece driven in direction dir: { limit, inferred, variable, src, conditional? }.
+ * maxspeed:conditional time windows (pack COND section: "130 @ (19:00-06:00)") win while they are in effect. */
+function limitOf(P, dir, defaults, at) {
     const d = defaults || DEFAULTS;
+    if (P.cond && P.cond.length) {
+        const mm = localMinutes(at);
+        for (let i = 0; i < P.cond.length; i++) {
+            const w = P.cond[i];
+            if (inWindow(mm, w.from, w.to)) return { limit: w.lim, inferred: false, variable: false, src: SRC.NUM, conditional: true };
+        }
+    }
     let lim, src;
     if (dir >= 0) { lim = P.limF; src = P.src & 3; } else { lim = P.limB; src = (P.src >> 2) & 3; }
     if (dir === 0 && P.limF !== P.limB) {
@@ -145,10 +167,10 @@ class Matcher {
     }
 
     _result(state, c, extra) {
-        const r = Object.assign({ state, limit: null, inferred: false, variable: false, way: 0, piece: -1, cls: -1, flags: 0, dir: 0, dist: null, heading: this.heading, candidates: 0 }, extra || {});
+        const r = Object.assign({ state, limit: null, inferred: false, variable: false, conditional: false, way: 0, piece: -1, cls: -1, flags: 0, dir: 0, dist: null, heading: this.heading, candidates: 0 }, extra || {});
         if (c) {
-            const L = limitOf(c.P, c.dir, this.defaults);
-            Object.assign(r, { limit: L.limit, inferred: L.inferred, variable: L.variable, way: c.P.way, piece: c.P.id, cls: c.P.cls, flags: c.P.flags, dir: c.dir, dist: c.dist });
+            const L = limitOf(c.P, c.dir, this.defaults, this.now);
+            Object.assign(r, { limit: L.limit, inferred: L.inferred, variable: L.variable, conditional: !!L.conditional, way: c.P.way, piece: c.P.id, cls: c.P.cls, flags: c.P.flags, dir: c.dir, dist: c.dist });
             const fx = this.fixes && this.fixes.get(c.P.way);
             if (fx) this._fixed(r, c, fx, L);
         }
@@ -167,6 +189,7 @@ class Matcher {
     }
 
     _update(fix, at) {
+        this.now = at;
         if (!fix || !isFinite(fix.x) || !isFinite(fix.y)) {
             // no position: hold the road the car was on (a tunnel holds until a position comes back)
             if (this.cur) {

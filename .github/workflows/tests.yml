@@ -25,5 +25,7 @@ jobs:
         run: git ls-files 'apps/speed_limit/*.js' 'tools/*.js' | xargs -n1 node --check
       - name: NDW live layer (sign table + fake feed, no network)
         run: node tools/test_ndw.js
+      - name: Time-window limits (real Netherlands pack)
+        run: node tools/test_conditional.js
       - name: Countries table is valid
         run: python3 kit/tools/build_maps.py --validate

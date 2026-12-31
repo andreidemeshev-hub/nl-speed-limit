@@ -32,6 +32,10 @@ Layout (little endian; sections 4-byte aligned):
         u16 direction of the traffic it checks (degrees from north, 0xFFFF not known), u8 maxspeed (0 not known), u8 0.
         From highway=speed_camera nodes and the devices of enforcement=maxspeed relations.
 
+  COND  (optional: a reader without it ignores it) u32 n, n x 12 bytes: u32 way, u16 from, u16 to (local minutes
+        of the day, 0..1440; from > to wraps midnight), u8 km/h, 3 x 0. A maxspeed:conditional that is only a time
+        window ("130 @ (19:00-06:00)"): while the local time is inside the window this limit replaces the piece's.
+
 A oneway road's piece runs the way traffic goes (oneway=-1 is turned round, its limits swapped). Pieces are in the
 Z-order of the grid cell they start in, so a place's roads are close together in the file; a way's pieces are not
 (chain them by their end points).
@@ -41,6 +45,7 @@ import bisect
 import json
 import math
 import os
+import re
 import struct
 import sys
 import time
@@ -397,6 +402,33 @@ def limits(t):
     return f[0], f[1], b[0], b[1]
 
 
+def parse_conditional(v):
+    """[(fromMin, toMin, km/h)] of a maxspeed:conditional made of time windows only ("130 @ (19:00-06:00)").
+    A clause with any other condition (days, weather, vehicle) is left out: the map's limit stands there."""
+    out = []
+    if not v:
+        return out
+    for part in v.split(';'):
+        if part.count('@') != 1:
+            continue
+        lim_s, cond_s = part.split('@')
+        lim, src = parse_limit(lim_s.strip())
+        if src != SRC_NUM or lim <= 0:
+            continue
+        m = re.match(r'^\s*\(\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*\)\s*$', cond_s)
+        if not m:
+            continue
+        h1, m1, h2, m2 = (int(x) for x in m.groups())
+        if h1 > 24 or h2 > 24 or m1 > 59 or m2 > 59:
+            continue
+        f = h1 * 60 + m1
+        t = (h2 * 60 + m2) or 1440
+        if t > 1440 or f >= 1440 or f == t:
+            continue
+        out.append((f, t, lim))
+    return out
+
+
 def camera_direction(v):
     """Degrees (0..359) of a camera's direction=* (degrees or N/NE/...), or 0xFFFF; several or forward/backward: none."""
     v = (v or '').strip().upper()
@@ -594,12 +626,16 @@ def compile_pack(roads, rings, places, coords, log):
         urban.fill_disc(x, y, PLACE_RADIUS[kind] * merc_scale(y))
     log('  settlements: %.1f %% of the area (%.0f s)' % (100 * urban.share(), time.time() - t0))
 
+    conds = {}       # way id -> [(fromMin, toMin, km/h)] time-window limits (maxspeed:conditional)
     pieces = []      # (x0, y0, [(dx, dy)...], cls, flags, limF, limB, src, wid)
     stats = {'roads': 0, 'km': 0.0, 'km_tagged': 0.0, 'km_zone': 0.0, 'km_urban_untagged': 0.0,
              'km_rural_untagged': 0.0, 'by_class_km': [0.0] * 9, 'by_class_tagged_km': [0.0] * 9}
     for wid, pts, t, cls in geo:
         ow, rb = oneway_of(t, cls)
         lf, sf, lb, sb = limits(t)
+        cnd = parse_conditional(t.get('maxspeed:conditional'))
+        if cnd:
+            conds[wid] = cnd
         if ow == -1:
             pts = pts[::-1]
             lf, sf, lb, sb = lb, sb, lf, sf
@@ -688,7 +724,7 @@ def compile_pack(roads, rings, places, coords, log):
     log('  grid: %d cells (%.0f s)' % (len(cells), time.time() - t0))
     grid = {'cell': CELL, 'col0': col0, 'row0': row0, 'cols': cols, 'rows': rows}
     bbox = [unmerc_lat(ymin), xmin / R_EARTH * 180 / math.pi, unmerc_lat(ymax), xmax / R_EARTH * 180 / math.pi]
-    return pieces, cells, grid, bbox, stats
+    return pieces, cells, grid, bbox, stats, conds
 
 
 def unmerc_lat(y):
@@ -703,7 +739,18 @@ def cams_section(cameras):
     return bytes(out)
 
 
-def write(path, pieces, cells, grid, bbox, meta_extra, cameras=None):
+def cond_section(conds):
+    rows = []
+    for wid in sorted(conds):
+        for f, t, lim in conds[wid]:
+            rows.append((wid, f, t, lim))
+    out = bytearray(struct.pack('<I', len(rows)))
+    for wid, f, t, lim in rows:
+        out += struct.pack('<IHHBBBB', wid, f, t, lim, 0, 0, 0)
+    return bytes(out)
+
+
+def write(path, pieces, cells, grid, bbox, meta_extra, cameras=None, conds=None):
     piec = bytearray(struct.pack('<I', len(pieces)))
     pnts = array('h')
     for x0, y0, d, cls, flags, lf, lb, src, wid, _ in pieces:
@@ -721,10 +768,12 @@ def write(path, pieces, cells, grid, bbox, meta_extra, cameras=None):
         ids.extend(cells[k])
     first.append(len(ids))
     grid_b = struct.pack('<I', len(keys)) + array('I', keys).tobytes() + first.tobytes() + ids.tobytes()
+    ncond = sum(len(v) for v in (conds or {}).values())
     meta = dict(meta_extra, bbox=[round(v, 6) for v in bbox], grid=grid, pieces=len(pieces), points=len(pnts) // 2,
-                cameras=len(cameras or []), attribution='© OpenStreetMap contributors (ODbL)')
+                cameras=len(cameras or []), conditional=ncond, attribution='© OpenStreetMap contributors (ODbL)')
     meta_b = json.dumps(meta, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-    secs = [(b'META', meta_b), (b'PIEC', bytes(piec)), (b'PNTS', pnts_b), (b'GRID', grid_b), (b'CAMS', cams_section(cameras or []))]
+    secs = [(b'META', meta_b), (b'PIEC', bytes(piec)), (b'PNTS', pnts_b), (b'GRID', grid_b), (b'CAMS', cams_section(cameras or [])),
+            (b'COND', cond_section(conds or {}))]
     off = 16 + 12 * len(secs)
     table, body = b'', b''
     for sid, data in secs:
@@ -768,12 +817,13 @@ def main(argv=None):
     log('reading ' + a.pbf)
     ts = header_timestamp(a.pbf)
     roads, rings, places, coords, cameras = read(a.pbf, log)
-    pieces, cells, grid, bbox, stats = compile_pack(roads, rings, places, coords, log)
+    pieces, cells, grid, bbox, stats, conds = compile_pack(roads, rings, places, coords, log)
+    log('  %d ways with time-window limits' % len(conds))
     data_date = time.strftime('%Y-%m-%d', time.gmtime(ts)) if ts else None
     write(a.out, pieces, cells, grid, bbox, {
         'id': cid, 'region': a.region, 'defaults': defs, 'source': os.path.basename(a.pbf),
         'data': data_date, 'built': time.strftime('%Y-%m-%d'),
-    }, cameras)
+    }, cameras, conds)
     km = stats['km'] or 1
     log('%s: %.1f MB, %d pieces, %.0f km of road (%.0f s)' % (a.out, os.path.getsize(a.out) / 1e6, len(pieces), km,
                                                                time.time() - t0))

@@ -21,6 +21,9 @@ nothing else.
 
 1. **Static limit** — the OSM pack (`netherlands.pack`, built with `kit/tools/pack_sli.py`): road class, maxspeed tags,
    legal defaults when a road has no `maxspeed` tag (living 15, urban 50, rural 80, motorway 100 km/h).
+   **Time of day**: a `maxspeed:conditional` that is only a time window (`130 @ (19:00-06:00)` — most Dutch motorways)
+   is stored in the pack's `COND` section and used while the Dutch local time is inside the window; the head unit
+   runs on UTC, so the app converts to Europe/Amsterdam itself (winter +1, summer +2).
 2. **Live matrix signs (NDW)** — on the A/N roads that have matrix signs:
    - NDW publishes every sign's current picture: `https://opendata.ndw.nu/Matrixsignaalinformatie.xml.gz`
      (CC0, no key, updated every minute). Signs are located only by road, carriageway, lane and kilometrage.
