@@ -76,6 +76,7 @@ const MAIN = {
     SL_CL_DOWN: { image: 'cluster-down', text: MOVE_CL },
     SL_CL_DEFAULT: { image: 'cluster-default', text: 'Move the cluster sign back to its default position without changing its size.' },
     SL_HUD_KEEP: { image: 'hud-keep', text: 'Leave off so BMW calls, lists and alerts take priority on the windscreen.' },
+    SL_HUD_ARROWS: { image: 'hud-keep', text: 'On: while a route guides, the HUD sign steps aside so BMW\'s turn arrows and lane show. Off: the sign stays on the HUD and the arrows are parked behind it.' },
     SL_HUD_SIZE: { image: 'hud-size', text: 'Resize the HUD sign from 64 to 144 px. Updates live on the windscreen.' },
     SL_HUD_LEFT: { image: 'hud-left', text: MOVE_HUD },
     SL_HUD_RIGHT: { image: 'hud-right', text: MOVE_HUD },

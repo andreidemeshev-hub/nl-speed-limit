@@ -194,7 +194,8 @@ class Outputs {
                 if (!c) return;
                 const id = parseInt(c[1], 16), mapped = parseInt(c[3], 10) > 0;
                 if (key === GUIDE_SLOT) {
-                    if (id === GUIDE_CONTENT && mapped) { foreign = c[1]; slot = key; }
+                    // the setting "hudArrows" off: the sign keeps the HUD and BMW's turn arrows wait behind it
+                    if (id === GUIDE_CONTENT && mapped && this.settings.get('hudArrows') !== false) { foreign = c[1]; slot = key; }
                     return;
                 }
                 if (!HUD_SLOTS[key] || !mapped) return;

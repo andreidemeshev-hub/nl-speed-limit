@@ -526,7 +526,7 @@ mgu.run({
             once(R + ':sizeText', P.target + ':' + size, () => ui.cells(R + '_SIZE', 0, { TextDescription: 'Size: ' + size + ' px' }));
             once(R + ':sizeStep', step, () => (slider && slider.setStepValue ? slider.setStepValue(step) : ui.cells(R + '_SIZE', 0, { Value: step })));
             once(R + ':pos', P.target + ':' + x + ',' + y, () => ui.text(R + '_POS', posText(x, y)));
-            ['_SIZE', '_LEFT', '_RIGHT', '_UP', '_DOWN'].concat(k === 'hud' ? ['_KEEP'] : []).forEach((n) => once('en:' + R + n, live, () => ui.enabled(R + n, live)));
+            ['_SIZE', '_LEFT', '_RIGHT', '_UP', '_DOWN'].concat(k === 'hud' ? ['_KEEP', '_ARROWS'] : []).forEach((n) => once('en:' + R + n, live, () => ui.enabled(R + n, live)));
             const back = live && (x !== 0 || y !== 0);
             once('en:' + R + '_DEFAULT', back, () => ui.enabled(R + '_DEFAULT', back));
         }
@@ -543,6 +543,7 @@ mgu.run({
             once('cams', cams, () => ui.selected('SL_CAMS', cams));
             once('limit', lim, () => ui.text('SL_LIMIT', lim));
             once('keep', !!s.get('hudKeep'), () => ui.checked('SL_HUD_KEEP', !!s.get('hudKeep')));
+            once('arrows', s.get('hudArrows') !== false, () => ui.checked('SL_HUD_ARROWS', s.get('hudArrows') !== false));
             once('map', mapText(engine), () => ui.text('SL_MAP', mapText(engine)));
             // this road and its correction
             const rd = engine.road(), fx = rd ? engine.fixes.get(rd.way) : null;
@@ -569,6 +570,7 @@ mgu.run({
         ui.onClick('SL_NOLIMIT', (ev) => { const v = NOLIMIT[ev.row]; if (v) { done.nolim = ev.row; focus = { name: 'SL_NOLIMIT', row: ev.row }; s.set('noLimit', v); } });
         ui.onClick('SL_CAMS', (ev) => { const v = CAMS[ev.row]; if (v) { done.cams = ev.row; focus = { name: 'SL_CAMS', row: ev.row }; s.set('cameras', v); } });
         ui.onClick('SL_HUD_KEEP', () => { delete done.keep; if (on(placeOf('hud'))) s.set('hudKeep', !s.get('hudKeep')); else render(); });
+        ui.onClick('SL_HUD_ARROWS', () => { delete done.arrows; if (on(placeOf('hud'))) s.set('hudArrows', s.get('hudArrows') === false); else render(); });
         // a correction of the road the car is on; off a road the valueList goes back to what it showed
         ui.onClick('SL_FIX', (ev) => {
             const v = FIXV[ev.row];
@@ -914,7 +916,7 @@ function qrScreen(ctx, engine) {
     ui.onVisible((name, v) => {
         if (name !== 'SL_QR') return;
         if (!v) { stop(); st.list = null; st.cv = null; return; }
-        const m = engine.meta || {}, keys = ['show', 'overspeed', 'noLimit', 'cameras', 'untagged', 'hudKeep', 'hudSize', 'clusterSize'];
+        const m = engine.meta || {}, keys = ['show', 'overspeed', 'noLimit', 'cameras', 'untagged', 'hudKeep', 'hudArrows', 'hudSize', 'clusterSize'];
         log.info('report: ' + APP_ID + ' ' + ((ctx.spec && ctx.spec.version) || '') + ', map ' + (m.data || '-') + ' (' + (m.pieces || 0) + ' pieces), ' +
             engine.fixes.count + ' corrections, ' + (engine.active ? 'on' : 'idle') + ', ' + keys.map((k) => k + '=' + s.get(k)).join(' '));
         engine.logFixes();

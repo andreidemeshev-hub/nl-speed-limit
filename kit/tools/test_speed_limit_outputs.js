@@ -186,6 +186,13 @@ const ops = (op) => got.filter((g) => g.t === 'J' && g.m.op === op).map((g) => g
     await wait(150);
     check(ops('set').some((m) => m.ref === hl2.ref && m.visible === 1) && out.diag().guideHold === '', 'route ended (0x103 box unmapped): HUD sign back');
 
+    // hudArrows off: the sign keeps the HUD under a guiding route (BMW's turn arrows wait behind it)
+    settings.v.hudArrows = false;
+    statusText = 'upload: cap 4000 KB/s\nslot 0x323 status 2: 0x1000400 class 0 map 1\nslot 0x103 status 2: 0x1000314 class 1024 map 3, 0x1000310 class 0 map 3, 0x10004f1 class 0 map 1\n';
+    out.tick(Date.now() + 36000);
+    await wait(150);
+    check(out.diag().guideHold === '' && ops('set').some((m) => m.ref === hl2.ref && m.visible === 1), 'hudArrows off: the sign stays on the HUD while a route guides');
+
     out.stop();
     await wait(200);
     // (cluster-render removes a client's layers with its connection: the close is what gives the HUD and map back)
