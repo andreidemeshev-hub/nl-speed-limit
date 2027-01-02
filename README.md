@@ -62,3 +62,24 @@ The matrix value wins over the map while it is shown; the app's page says where 
   in this fork.
 - `tools/build_msi.py ndw_msi_shapefiles_latest.zip apps/speed_limit/data/msi.json.gz` rebuilds the sign table.
 - Licence: GPL-3.0 (app), MIT (kit), as upstream.
+
+## Releasing and rolling back
+
+Build and publish (version in `apps/speed_limit/app.json`, `dist/catalog` is the store index):
+
+```sh
+python3 kit/tools/build.py --no-sdk speed_limit
+SHA=$(git rev-parse HEAD); python3 kit/tools/build_catalog.py speed_limit \
+  --artifact dist/speed_limit@<ver>.tgz --repo andreidemeshev-hub/nl-speed-limit \
+  --tag speed_limit@<ver> --out dist/catalog --commit $SHA
+# GitHub release <tag speed_limit@<ver>> with speed_limit@<ver>.tgz; then replace catalog.json
+# (and speed_limit.png) in the `catalog` release; in the car: mgu-updaterd install speed_limit
+```
+
+The car's updater installs only the newest version in the catalog, so a rollback is a new release
+built from the old code: `git revert <sha>` (or `git checkout <sha> -- apps/ kit/ tools/ README.md`),
+raise `version` in `apps/speed_limit/app.json` above the broken one, build, publish, install.
+The car keeps a backup of the previous install in `/var/opt/mgu-deploy/backups/<timestamp>-install`.
+
+The `maps` release holds `maps.json` and the `*.pack.gz` packs for the in-app country/update list
+(schema 1; see `kit/tools/build_maps.py`). Removing that release only makes the map check log a warning.
