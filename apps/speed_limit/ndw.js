@@ -360,6 +360,9 @@ function httpsClient() {
     return tlsDates;
 }
 
+/* The request path of a url.parse() result: its search is null without a query, and + null would write "null" */
+function httpsPath(u) { return u.pathname + (u.search || ''); }
+
 function httpsGet(url, timeoutMs, depth) {
     const d = depth || 0;
     return new Promise((resolve, reject) => {
@@ -369,7 +372,7 @@ function httpsGet(url, timeoutMs, depth) {
         const req = mod.get({
             hostname: u.hostname,
             port: u.port || 443,
-            path: u.pathname + u.search,
+            path: httpsPath(u),
             headers: { 'User-Agent': 'nl-speed-limit/1', 'Accept': '*/*' },
             timeout: timeoutMs || 20000,
         }, (res) => {
@@ -396,4 +399,4 @@ function httpsGet(url, timeoutMs, depth) {
     });
 }
 
-module.exports = { NdwLayer, parseFeed, meters, projectOnSegment, laneNote, FEED_URL };
+module.exports = { NdwLayer, parseFeed, meters, projectOnSegment, laneNote, FEED_URL, httpsPath };

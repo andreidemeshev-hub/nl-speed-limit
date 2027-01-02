@@ -5,7 +5,8 @@
  *   node tools/test_ndw.js
  */
 const path = require('path');
-const { NdwLayer, parseFeed, laneNote } = require(path.join(__dirname, '..', 'apps', 'speed_limit', 'ndw.js'));
+const urlMod = require('url');
+const { NdwLayer, parseFeed, laneNote, httpsPath } = require(path.join(__dirname, '..', 'apps', 'speed_limit', 'ndw.js'));
 
 let failed = 0;
 function check(ok, name) { console.log((ok ? '  ok   ' : '  FAIL ') + name); if (!ok) failed++; }
@@ -18,6 +19,8 @@ const L = new NdwLayer({
 L.load();
 check(L.gantries.length > 5000, 'sign table loaded: ' + L.gantries.length + ' gantries on ' + L.roads.size + ' roads');
 check(L.roads.has('A12') && L.roads.has('A2'), 'A12 and A2 are matrix roads');
+check(httpsPath(urlMod.parse('https://opendata.ndw.nu/Matrixsignaalinformatie.xml.gz')) === '/Matrixsignaalinformatie.xml.gz', 'request path without a query has no "null" hanging off it');
+check(httpsPath(urlMod.parse('https://h/x.json?v=1')) === '/x.json?v=1', 'request path keeps its query');
 
 // a gantry on a main carriageway with at least 2 lanes
 const g = L.gantries.find((x) => x.road === 'A12' && /[RL]$/.test(x.cw) && x.lanes.length >= 2);
