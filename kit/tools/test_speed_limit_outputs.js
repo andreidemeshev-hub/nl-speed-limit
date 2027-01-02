@@ -175,6 +175,17 @@ const ops = (op) => got.filter((g) => g.t === 'J' && g.m.op === op).map((g) => g
     await wait(150);
     check(ops('set').some((m) => m.ref === hl2.ref && m.visible === 1) && out.diag().guideHold === '', 'guidance gone: HUD sign back');
 
+    // the stock guidance box in slot 0x103 (content 0x1000310 mapped = a route guides), the HUD slot naming only our
+    // scene: the sign steps aside all the same and comes back when the box is unmapped
+    statusText = 'upload: cap 4000 KB/s\nslot 0x323 status 2: 0x1000400 class 0 map 1\nslot 0x103 status 2: 0x1000314 class 1024 map 3, 0x1000310 class 0 map 3, 0x10004f1 class 0 map 1\n';
+    out.tick(Date.now() + 28000);
+    await wait(200);
+    check(out.diag().guideHold === '0x103 0x1000310' && ops('set').some((m) => m.ref === hl2.ref && m.visible === 0), 'route guiding (slot 0x103 box mapped): HUD sign hidden (' + out.diag().guideHold + ')');
+    statusText = 'upload: cap 4000 KB/s\nslot 0x323 status 2: 0x1000400 class 0 map 1\nslot 0x103 status 0: 0x1000314 class 1024 map 0, 0x1000310 class 0 map 0, 0x10004f1 class 0 map 0\n';
+    out.tick(Date.now() + 32000);
+    await wait(150);
+    check(ops('set').some((m) => m.ref === hl2.ref && m.visible === 1) && out.diag().guideHold === '', 'route ended (0x103 box unmapped): HUD sign back');
+
     out.stop();
     await wait(200);
     // (cluster-render removes a client's layers with its connection: the close is what gives the HUD and map back)

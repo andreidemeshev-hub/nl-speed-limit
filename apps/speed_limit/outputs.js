@@ -39,8 +39,13 @@ const STATUS_IDLE_MS = 10000;    // otherwise (a map target event asks at once)
 // it has gone (the same idea as Maps on cluster's guidance = 1).
 const HUD_SCENE = 0x01000400;    // cluster-render's hud_scene_id: our scene on the hud target
 const HUD_SLOTS = { '0x323': 1, '0x373': 1, '0x321': 1, '0x322': 1, '0x371': 1, '0x372': 1 };
+// The stock HMI's route guidance itself lives in slot 0x103: content 0x1000310 (the turn box the cluster draws).
+// It is mapped (map 1 or 3) only while a route guides, whatever the HUD holds: seen on the car 02.01.2027, with the
+// sign on the HUD the HUD slot 0x323 named only our scene, so the 0x103 box is the signal that guidance is on.
+const GUIDE_SLOT = '0x103';
+const GUIDE_CONTENT = 0x01000310;
 const SLOT_RX = /^slot (0x[0-9a-f]+) status \d+: (.*)$/i;
-const CONTENT_RX = /^(0x[0-9a-f]+) class \d+ map \d+$/i;
+const CONTENT_RX = /^(0x[0-9a-f]+) class (\d+) map (\d+)$/i;
 const GUIDE_HOLD_MS = 4000;
 
 class Outputs {
@@ -177,16 +182,23 @@ class Outputs {
         if (busy !== this.mapBusy) this.log.info('cluster map ' + (busy ? 'shown by ' + by : 'not shown') + ': the sign ' + (busy ? 'joins it' : 'leaves it'));
         this.mapBusy = busy;
         this.mapBusyBy = by;
-        // the HUD's slots: another content than our scene = the stock HMI's guidance (or a pop-up): step aside
+        // the HUD's slots: another content than our scene = the stock HMI's guidance (or a pop-up): step aside;
+        // and the stock guidance box in slot 0x103 while it is mapped (a route is guiding), HUD free or not
         let foreign = '', slot = '';
         String(text || '').split('\n').forEach((line) => {
             const sl = SLOT_RX.exec(line.trim());
-            if (!sl || !HUD_SLOTS[sl[1].toLowerCase()]) return;
+            if (!sl) return;
+            const key = sl[1].toLowerCase();
             sl[2].split(',').forEach((row) => {
                 const c = CONTENT_RX.exec(row.trim());
                 if (!c) return;
-                const id = parseInt(c[1], 16);
-                if (id && id !== HUD_SCENE) { foreign = c[1]; slot = sl[1].toLowerCase(); }
+                const id = parseInt(c[1], 16), mapped = parseInt(c[3], 10) > 0;
+                if (key === GUIDE_SLOT) {
+                    if (id === GUIDE_CONTENT && mapped) { foreign = c[1]; slot = key; }
+                    return;
+                }
+                if (!HUD_SLOTS[key] || !mapped) return;
+                if (id && id !== HUD_SCENE) { foreign = c[1]; slot = key; }
             });
         });
         const at = Date.now();
